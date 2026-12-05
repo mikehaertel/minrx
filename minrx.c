@@ -677,6 +677,7 @@ enum { End = -1 };
 typedef struct WConv WConv;
 struct WConv {
 	WChar (*nextfn)(WConv *);
+	size_t mbmax;
 	const char *bp;
 	const char *ep;
 	const char *cp;
@@ -695,12 +696,10 @@ wconv_nextmbtowc(WConv *wc)
 	char32_t wct = L'\0';
 	if (wc->cp != wc->ep) {
 		size_t n = mbrtoc32(&wct, wc->cp, wc->ep - wc->cp, &wc->mbs);
-		if (n == 0 || n == (size_t) -1 || n == (size_t) -2) {
-			if (wct == L'\0')
-				wct = INT32_MIN + (unsigned char) *wc->cp++;
-		} else {
-			wc->cp += n;
-		}
+		if (n > wc->mbmax)
+			wct = INT32_MIN + (unsigned char) *wc->cp++;
+		else
+			wc->cp += n ? n : 1;
 		return wct;
 	} else {
 		return End;
@@ -756,9 +755,10 @@ wconv_nextutf8(WConv *wc)
 static WChar (*const wconv_nextfns[3])(WConv *) = { &wconv_nextbyte, &wconv_nextmbtowc, &wconv_nextutf8 };
 
 static void
-wconv_construct(WConv *wc, WConv_Encoding e, const char *bp, const char *ep)
+wconv_construct(WConv *wc, WConv_Encoding e, size_t mbmax, const char *bp, const char *ep)
 {
 	wc->nextfn = wconv_nextfns[(int) e];
+	wc->mbmax = mbmax;
 	wc->bp = bp;
 	wc->ep = ep;
 	wc->cp = bp;
@@ -766,9 +766,9 @@ wconv_construct(WConv *wc, WConv_Encoding e, const char *bp, const char *ep)
 }
 
 static void
-wconv_constructz(WConv *wc, WConv_Encoding e, const char *bp)
+wconv_constructz(WConv *wc, WConv_Encoding e, size_t mbmax, const char *bp)
 {
-	wconv_construct(wc, e, bp, bp + strlen(bp));
+	wconv_construct(wc, e, mbmax, bp, bp + strlen(bp));
 }
 
 static WChar
@@ -1289,6 +1289,7 @@ struct Scratch {
 typedef struct Regexp Regexp;
 struct Regexp {
 	WConv_Encoding enc;
+	size_t mbmax;
 	minrx_result_t err;
 	CSets csets;
 	const Node *nodes;
@@ -1779,7 +1780,7 @@ chr(Compile *c, bool nested, NInt nstk)
 			if (c->esc_s == (size_t) -1) {
 				c->esc_s = csets_size(&c->csets);
 				WConv wconv;
-				wconv_constructz(&wconv, c->enc, "[:space:]]");
+				wconv_constructz(&wconv, c->enc, c->wconv.mbmax, "[:space:]]");
 				csets_emplace_back(c, c->enc);
 				cset_parse(c, csets_back(&c->csets), c->flags, c->enc, &wconv);
 			}
@@ -1791,7 +1792,7 @@ chr(Compile *c, bool nested, NInt nstk)
 			if (c->esc_S == (size_t) -1) {
 				c->esc_S = csets_size(&c->csets);
 				WConv wconv;
-				wconv_constructz(&wconv, c->enc, "^[:space:]]");
+				wconv_constructz(&wconv, c->enc, c->wconv.mbmax, "^[:space:]]");
 				csets_emplace_back(c, c->enc);
 				cset_parse(c, csets_back(&c->csets), c->flags, c->enc, &wconv);
 			}
@@ -1803,7 +1804,7 @@ chr(Compile *c, bool nested, NInt nstk)
 			if (c->esc_w == (size_t) -1) {
 				c->esc_w = csets_size(&c->csets);
 				WConv wconv;
-				wconv_constructz(&wconv, c->enc, "[:alnum:]_]");
+				wconv_constructz(&wconv, c->enc, c->wconv.mbmax, "[:alnum:]_]");
 				csets_emplace_back(c, c->enc);
 				cset_parse(c, csets_back(&c->csets), c->flags, c->enc, &wconv);
 			}
@@ -1815,7 +1816,7 @@ chr(Compile *c, bool nested, NInt nstk)
 			if (c->esc_W == (size_t) -1) {
 				c->esc_W = csets_size(&c->csets);
 				WConv wconv;
-				wconv_constructz(&wconv, c->enc, "^[:alnum:]_]");
+				wconv_constructz(&wconv, c->enc, c->wconv.mbmax, "^[:alnum:]_]");
 				csets_emplace_back(c, c->enc);
 				cset_parse(c, csets_back(&c->csets), c->flags, c->enc, &wconv);
 			}
@@ -1957,6 +1958,7 @@ compile(Compile *c)
 	if (!r)
 		return r;	// caller will know to return MINRX_REG_ESPACE in this case
 	r->enc = c->enc;
+	r->mbmax = c->wconv.mbmax;
 	r->err = MINRX_REG_SUCCESS;
 	csets_construct(&r->csets);
 	r->nodes = NULL;
@@ -2067,7 +2069,7 @@ execute_construct(Execute *e, Regexp *r, minrx_regexec_flags_t flags, const char
 	e->nestoff = e->minvoff + e->minvcnt;
 	e->gen = 0;
 	e->off = 0;
-	wconv_construct(&e->wconv, r->enc, bp, ep);
+	wconv_construct(&e->wconv, r->enc, r->mbmax, bp, ep);
 	cowvec_allocator_construct(&e->allocator, e->nestoff + r->nmin);
 	cowvec_construct(&e->best, (COWVec_Allocator *) NULL);
 	e->bestmincount = 0;
@@ -2772,15 +2774,16 @@ minrx_regncomp(minrx_regex_t *rx, size_t ns, const char *s, int flags)
 {
 	WConv_Encoding enc = MBtoWC;
 	char *loc = setlocale(LC_CTYPE, (const char *) NULL);
+	size_t mbmax = MB_CUR_MAX;
 	if ((strcmp(loc, "C") == 0 || strcmp(loc, "POSIX") == 0 ||
-		(flags & MINRX_REG_NATIVE1B) != 0) && MB_CUR_MAX == 1)
+		(flags & MINRX_REG_NATIVE1B) != 0) && mbmax == 1)
 		enc = Byte;
 	else if (strcmp(nl_langinfo(CODESET), "UTF-8") == 0)
 		enc = UTF8;
 	Compile c;
 	c.flags = (minrx_regcomp_flags_t) flags;
 	c.enc = enc;
-	wconv_construct(&c.wconv, enc, s, s + ns);
+	wconv_construct(&c.wconv, enc, mbmax, s, s + ns);
 	c.wc = wconv_nextchr(&c.wconv);
 	c.np = (NodePool *) NULL;
 	csets_construct(&c.csets);
