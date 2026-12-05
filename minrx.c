@@ -833,9 +833,10 @@ struct Compile {
 	WConv wconv;
 	WChar wc;
 	jmp_buf errjmp;
-	CSets csets;
 	NodePool *np;
-	CSet *fc;
+	CSets csets;
+	QSet firsts;
+	CSet *firstcset;
 	size_t dot;
 	size_t esc_s;
 	size_t esc_S;
@@ -1869,12 +1870,12 @@ firstclosure(Compile *c, const Node *nodes, NInt nnode)
 {
 	if (nnode == 0)
 		return false;
-	QSet epsq, epsv, firsts;
+	QSet epsq, epsv;
 	if (!qset_construct(&epsq, nnode) || !qset_construct(&epsv, nnode)) {
 		qset_destruct(&epsq);
 		cerr(c, MINRX_REG_ESPACE);
 	}
-	if (!qset_construct(&firsts, nnode)) {
+	if (!qset_construct(&c->firsts, nnode)) {
 		qset_destruct(&epsq);
 		qset_destruct(&epsv);
 		cerr(c, MINRX_REG_ESPACE);
@@ -1887,12 +1888,12 @@ firstclosure(Compile *c, const Node *nodes, NInt nnode)
 			NInt k = qset_remove(&epsq);
 			const Node *np = &nodes[k];
 			if (np->type <= Cset)	// unsigned comparison rejects illegal input bytes
-				qset_insert(&firsts, k);
+				qset_insert(&c->firsts, k);
 			else
 				switch (np->type) {
 				case Exit:
 				fail:
-					qset_destruct(&firsts);
+					qset_destruct(&c->firsts);
 					qset_destruct(&epsv);
 					qset_destruct(&epsq);
 					return false;
@@ -1925,14 +1926,16 @@ firstclosure(Compile *c, const Node *nodes, NInt nnode)
 					break;
 				}
 		} while (!qset_empty(&epsq));
-		if (qset_empty(&firsts))
+		if (qset_empty(&c->firsts))
 			c->anchored = true;
 	}
-	CSet *cs = c->fc = (CSet *) malloc(sizeof (CSet));
+	qset_destruct(&epsq);
+	qset_destruct(&epsv);
+	CSet *cs = c->firstcset = (CSet *) malloc(sizeof (CSet));
 	if (cs) {
 		cset_construct(c, cs, c->enc);
-		while (!qset_empty(&firsts)) {
-			NInt k = qset_remove(&firsts);
+		while (!qset_empty(&c->firsts)) {
+			NInt k = qset_remove(&c->firsts);
 			NInt t = nodes[k].type;
 			if (t <= WCharMax)
 				cset_set(c, cs, t);
@@ -1940,9 +1943,7 @@ firstclosure(Compile *c, const Node *nodes, NInt nnode)
 				cset_merge(c, cs, csets_aref(&c->csets, nodes[k].args[0]));
 		}
 	}
-	qset_destruct(&firsts);
-	qset_destruct(&epsv);
-	qset_destruct(&epsq);
+	qset_destruct(&c->firsts);
 	if (!cs)
 		cerr(c, MINRX_REG_ESPACE);
 	return true;
@@ -1970,6 +1971,7 @@ compile(Compile *c)
 	r->anchored = false;
 	scratch_init(&r->scratch);
 	int err;
+	Node *volatile nodesv = (Node *) NULL;
 	if ((err = setjmp(c->errjmp)) != 0) {
 		c = vc, r = vr;
 		for (NodePool *p = c->np, *q; p; p = q) {
@@ -1977,9 +1979,11 @@ compile(Compile *c)
 			free((void *) p);
 		}
 		csets_clear(&c->csets);
-		if (c->fc) {
-			cset_destruct(c->fc);
-			free((void *) c->fc);
+		qset_destruct(&c->firsts);
+		free((void *) nodesv);
+		if (c->firstcset) {
+			cset_destruct(c->firstcset);
+			free((void *) c->firstcset);
 		}
 		r->err = (minrx_result_t) err;
 		return vr;
@@ -1992,7 +1996,7 @@ compile(Compile *c)
 	}
 	Subexp lh = alt(c, false, 0);
 	nodelist_emplace_final(c, &lh.nodes, Exit, 0, 0, 0);
-	if (!(nodes = (Node *) malloc(lh.nodes.size * sizeof (Node))))
+	if (!(nodesv = nodes = (Node *) malloc(lh.nodes.size * sizeof (Node))))
 		cerr(c, MINRX_REG_ESPACE);
 	if (c->nmin > 0)
 		for (ListNode *l = lh.nodes.first; l; l = l->next)
@@ -2005,7 +2009,7 @@ compile(Compile *c)
 	}
 	c->np = (NodePool *) NULL;
 	if (firstclosure(c, nodes, nnode))
-		r->firstvalid = cset_firstbytes(c, c->fc, &r->firstbytes, &r->firstunique, c->enc);
+		r->firstvalid = cset_firstbytes(c, c->firstcset, &r->firstbytes, &r->firstunique, c->enc);
 	else
 		r->firstvalid = false;
 	for (size_t i = 0; i < c->csets.count; i++) {
@@ -2019,7 +2023,7 @@ compile(Compile *c)
 	r->nmin = c->nmin;
 	r->nstk = lh.maxstk;
 	r->nsub = c->nsub + 1;
-	r->firstcset = c->fc;
+	r->firstcset = c->firstcset;
 	r->anchored = c->anchored;
 	return r;
 }
@@ -2778,7 +2782,10 @@ minrx_regncomp(minrx_regex_t *rx, size_t ns, const char *s, int flags)
 	c.enc = enc;
 	wconv_construct(&c.wconv, enc, s, s + ns);
 	c.wc = wconv_nextchr(&c.wconv);
+	c.np = (NodePool *) NULL;
 	csets_construct(&c.csets);
+	c.firsts.bitsfree = (uint64_t *) NULL;
+	c.firstcset = (CSet *) NULL;
 	c.dot = -1;
 	c.esc_s = -1;
 	c.esc_S = -1;
@@ -2786,8 +2793,6 @@ minrx_regncomp(minrx_regex_t *rx, size_t ns, const char *s, int flags)
 	c.esc_W = -1;
 	c.nmin = 0;
 	c.nsub = 0;
-	c.np = (NodePool *) NULL;
-	c.fc = (CSet *) NULL;
 	c.anchored = false;
 	Regexp *r = compile(&c);
 	if (!r)
