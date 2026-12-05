@@ -2475,9 +2475,9 @@ execute(Execute *e, WChar wcnext, size_t nm, minrx_regmatch_t *rm)
 		if (cp != e->wconv.cp) {
 			if (e->r->enc == UTF8) {
 				const char *bp = cp;
-				while (bp != e->wconv.cp && cp - bp < 8 && (unsigned char) *--bp >= 0x80)
+				while (bp != e->wconv.cp && cp - bp < 8 && ((unsigned char) *--bp & 0xC0) == 0x80)
 					;
-				e->wconv.cp = (unsigned char) *bp >= 0x80 ? cp - 1 : bp;
+				e->wconv.cp = ((unsigned char) *bp & 0xC0) == 0x80 ? cp - 1 : bp;
 			} else {
 				e->wconv.cp = cp - 1;
 			}
@@ -2682,9 +2682,9 @@ nosub_execute(Execute *e, WChar wcnext)
 		if (cp != e->wconv.cp) {
 			if (e->r->enc == UTF8) {
 				const char *bp = cp;
-				while (bp != e->wconv.cp && cp - bp < 8 && (unsigned char) *--bp >= 0x80)
+				while (bp != e->wconv.cp && cp - bp < 8 && ((unsigned char) *--bp & 0xC0) == 0x80)
 					;
-				e->wconv.cp = (unsigned char) *bp >= 0x80 ? cp - 1 : bp;
+				e->wconv.cp = ((unsigned char) *bp & 0xC0) == 0x80 ? cp - 1 : bp;
 			} else {
 				e->wconv.cp = cp - 1;
 			}
