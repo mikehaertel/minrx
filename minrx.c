@@ -1864,11 +1864,11 @@ firstinsert(QSet *q, QSet *v, NInt n)
 	}
 }
 
-static CSet *
+static bool
 firstclosure(Compile *c, const Node *nodes, NInt nnode)
 {
 	if (nnode == 0)
-		return (CSet *) NULL;
+		return false;
 	QSet epsq, epsv, firsts;
 	if (!qset_construct(&epsq, nnode) || !qset_construct(&epsv, nnode)) {
 		qset_destruct(&epsq);
@@ -1895,7 +1895,7 @@ firstclosure(Compile *c, const Node *nodes, NInt nnode)
 					qset_destruct(&firsts);
 					qset_destruct(&epsv);
 					qset_destruct(&epsq);
-					return (CSet *) NULL;
+					return false;
 				case Fork:
 					do {
 						firstinsert(&epsq, &epsv, k + 1);
@@ -1945,15 +1945,7 @@ firstclosure(Compile *c, const Node *nodes, NInt nnode)
 	qset_destruct(&epsq);
 	if (!cs)
 		cerr(c, MINRX_REG_ESPACE);
-	return cs;
-}
-
-static bool
-firstbytes(Compile *c, FirstBytes *fb, int32_t *fu, WConv_Encoding e, const CSet *firstcset)
-{
-	if (!firstcset)
-		return false;
-	return cset_firstbytes(c, firstcset, fb, fu, e);
+	return true;
 }
 
 static Regexp *
@@ -2012,14 +2004,22 @@ compile(Compile *c)
 		free((void *) p);
 	}
 	c->np = (NodePool *) NULL;
+	if (firstclosure(c, nodes, nnode))
+		r->firstvalid = cset_firstbytes(c, c->fc, &r->firstbytes, &r->firstunique, c->enc);
+	else
+		r->firstvalid = false;
+	for (size_t i = 0; i < c->csets.count; i++) {
+		int err = charset_finalize(c->csets.data[i].charset);
+		if (err != CSET_SUCCESS)
+			cserr(c, err);
+	}
 	r->csets = c->csets;
 	r->nodes = nodes;
 	r->nnode = nnode;
 	r->nmin = c->nmin;
 	r->nstk = lh.maxstk;
 	r->nsub = c->nsub + 1;
-	r->firstcset = firstclosure(c, nodes, nnode);
-	r->firstvalid = firstbytes(c, &r->firstbytes, &r->firstunique, c->enc, r->firstcset);
+	r->firstcset = c->fc;
 	r->anchored = c->anchored;
 	return r;
 }
