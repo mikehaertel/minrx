@@ -2445,7 +2445,7 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 #define WCNEXT(E, WCN) ((E)->wcprev = (WCN), (E)->off = wconv_off(&(E)->wconv), (WCN) = wconv_nextchr(&(E)->wconv))
 
 static int
-execute(Execute *e, size_t nm, minrx_regmatch_t *rm)
+execute(Execute *e, WChar wcnext, size_t nm, minrx_regmatch_t *rm)
 {
 	QVec *mcsvs = e->mcsv;
 	NState nsinit;
@@ -2456,26 +2456,6 @@ execute(Execute *e, size_t nm, minrx_regmatch_t *rm)
 		return err;
 	}
 	nstate_construct(&nsinit, &e->allocator);		// real construction
-	WChar wcnext = End;
-	WCNEXT(e, wcnext);
-	if (e->wconv.ep > e->wconv.bp && (e->flags & MINRX_REG_RESUME) != 0 && rm && rm[0].rm_eo > 0) {
-		ptrdiff_t o = MIN(rm[0].rm_eo, e->wconv.ep - e->wconv.bp);
-		switch (e->r->enc) {
-		case Byte:
-			e->wconv.cp = e->wconv.bp + o - 1;
-			WCNEXT(e, wcnext);
-			break;
-		case UTF8:
-			e->wconv.cp = e->wconv.bp + o - MIN(o, 8);
-			WCNEXT(e, wcnext);
-			break;
-		default:
-			/* MBtoWC requires scan from start due to possible shift states */
-			break;
-		}
-		while (wcnext != End && (ptrdiff_t) e->off < o)
-			WCNEXT(e, wcnext);
-	}
 	/* n.b. regcomp() disables rapid skip-ahead if the encoding is not Byte or UTF8 */
 	if ((e->flags & MINRX_REG_NOFIRSTBYTES) == 0 && e->r->firstvalid && !cset_test(&*e->r->firstcset, wcnext)) {
 	zoom:
@@ -2677,15 +2657,13 @@ nosub_execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 }
 
 static int
-nosub_execute(Execute *e)
+nosub_execute(Execute *e, WChar wcnext)
 {
 	QVec *mcsvs = e->mcsv;
 	qset_clear(e->epsq);
 	qvec_clear(e->epsv);
 	qvec_clear(&mcsvs[0]);
 	qvec_clear(&mcsvs[1]);
-	WChar wcnext = End;
-	WCNEXT(e, wcnext);
 	if ((e->flags & MINRX_REG_NOFIRSTBYTES) == 0 && e->r->firstvalid && !cset_test(&*e->r->firstcset, wcnext)) {
 	zoom:
 		/* empty statement after label */ ;
@@ -2813,7 +2791,27 @@ minrx_regnexec(minrx_regex_t *rx, size_t ns, const char *s, size_t nm, minrx_reg
 	Execute e;
 	if (!execute_construct(&e, r, (minrx_regexec_flags_t) flags, s, s + ns))
 		return MINRX_REG_ESPACE;
-	int ret = ((rx->re_compflags & MINRX_REG_NOSUB) == 0 && nm != 0) ? execute(&e, nm, rm) : nosub_execute(&e);
+	WChar wcnext = End;
+	WCNEXT(&e, wcnext);
+	if (e.wconv.ep > e.wconv.bp && (e.flags & MINRX_REG_RESUME) != 0 && rm && rm[0].rm_eo > 0) {
+		ptrdiff_t o = MIN(rm[0].rm_eo, e.wconv.ep - e.wconv.bp);
+		switch (e.r->enc) {
+		case Byte:
+			e.wconv.cp = e.wconv.bp + o - 1;
+			WCNEXT(&e, wcnext);
+			break;
+		case UTF8:
+			e.wconv.cp = e.wconv.bp + o - MIN(o, 8);
+			WCNEXT(&e, wcnext);
+			break;
+		default:
+			/* MBtoWC requires scan from start due to possible shift states */
+			break;
+		}
+		while (wcnext != End && (ptrdiff_t) e.off < o)
+			WCNEXT(&e, wcnext);
+	}
+	int ret = ((rx->re_compflags & MINRX_REG_NOSUB) == 0 && nm != 0) ? execute(&e, wcnext, nm, rm) : nosub_execute(&e, wcnext);
 	execute_destruct(&e, ret == MINRX_REG_SUCCESS || ret == MINRX_REG_NOMATCH);
 	return ret;
 }
