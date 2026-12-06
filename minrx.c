@@ -2048,7 +2048,7 @@ struct Execute {
 	WChar wcprev;
 	COWVec_Allocator allocator;
 	COWVec best;
-	NInt bestmincount; // note mincounts are negated so this means +infinity
+	NInt bestmincount;	// inverted minimized-length bound for the saved start
 	Scratch *scratch;	// the scratch space this execution is using
 	QSet *epsq;		// aliases of the members of *scratch, cached
 	QVec *epsv;		// here to save an indirection on every use
@@ -2294,13 +2294,15 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 			{
 				size_t beg = nsp->boff, end = e->off, mincount = e->r->nmin ? cowvec_get(&nsp->substack, 0) : (size_t) -1;
 				bool minvalid = e->r->nmin ? cowvec_get(&nsp->substack, e->minvoff) < ((size_t) 1 << (SizeBits - 1)) : false;
-				if (!cowvec_valid(&e->best)
-				    || beg < cowvec_get(&e->best, e->suboff + 0)
+				bool newstart = !cowvec_valid(&e->best) || beg < cowvec_get(&e->best, e->suboff + 0);
+				if (newstart
 				    || (beg == cowvec_get(&e->best, e->suboff + 0) && end > cowvec_get(&e->best, e->suboff + 1) && (!minvalid || mincount >= e->bestmincount)))
 				{
 					cowvec_copy(&e->best, &nsp->substack);
 					cowvec_put(&e->best, e->suboff + 0, beg);
 					cowvec_put(&e->best, e->suboff + 1, end);
+					if (newstart)
+						e->bestmincount = 0;
 					if (minvalid)
 						e->bestmincount = MAX(e->bestmincount, mincount);
 					e->exiting = true;
