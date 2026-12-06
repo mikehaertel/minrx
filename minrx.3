@@ -1,4 +1,4 @@
-.TH MINRX 3 "August 2026"
+.TH MINRX 3 "December 2026"
 .SH NAME
 minrx \- A minimal POSIX-compliant matcher for extended regular expressions
 .SH SYNOPSIS
@@ -273,10 +273,11 @@ typedef struct {
 After compiling the regular expression the \f(CWminrx_regex_t\fP struct will
 contain a member named \f(CWre_nsub\fP which indicates how many possible submatches
 there are. This will be the number of parenthesized subexpressions.
-You should therefore allocate an array of these structures of size re_nsub+1 to pass
-to \f(CWminrx_regexec()\fP or \f(CWminrx_regnexec()\fP.
-Pass the allocated number of elements of the \f(CWrm\fP array as the \f(CWnrm\fP argument.
-If you allocate an array of fewer than re_nsub+1 \f(CWminrx_regmatch_t\fP structures,
+You should therefore allocate an array of these structures of size
+\f(CWre_nsub+1\fP to pass to \f(CWminrx_regexec()\fP or \f(CWminrx_regnexec()\fP.
+Pass the allocated number of elements of the \f(CWrm\fP array as
+the \f(CWnrm\fP argument.  If you allocate an array of fewer than
+\f(CWre_nsub+1\fP \f(CWminrx_regmatch_t\fP structures,
 .I MinRX
 won't write beyond the end of your actual array (as passed in the \f(CWnrm\fP argument),
 but you may not receive all of the submatches found by execution.
