@@ -272,9 +272,14 @@ typedef struct {
 .PP
 After compiling the regular expression the \f(CWminrx_regex_t\fP struct will
 contain a member named \f(CWre_nsub\fP which indicates how many possible submatches
-there are. This will be one plus the number of parenthesized subexpressions.
-You should therefore allocate an array of these structures of this size to pass
+there are. This will be the number of parenthesized subexpressions.
+You should therefore allocate an array of these structures of size re_nsub+1 to pass
 to \f(CWminrx_regexec()\fP or \f(CWminrx_regnexec()\fP.
+Pass the allocated number of elements of the \f(CWrm\fP array as the \f(CWnrm\fP argument.
+If you allocate an array of fewer than re_nsub+1 \f(CWminrx_regmatch_t\fP structures,
+.I MinRX
+won't write beyond the end of your actual array (as passed in the \f(CWnrm\fP argument),
+but you may not receive all of the submatches found by execution.
 Upon return, \f(CWrm[0]\fP will have the starting and ending offsets of
 the text that matched the entire regular expression, and \f(CWrm[1]\fP will
 have the offsets for the first subexpression, \f(CWrm[2]\fP
