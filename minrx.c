@@ -1529,7 +1529,8 @@ minraise(Compile *c, Subexp *lhp)
 		case MinB:
 		case MinL:
 		case MinR:
-			maxlevel = MAX(maxlevel, ++n->node.args[0]);
+			++n->node.args[0];
+			maxlevel = MAX(maxlevel, n->node.args[0]);
 			break;
 		default:
 			;
