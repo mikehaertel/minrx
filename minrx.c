@@ -1639,7 +1639,7 @@ rep(Compile *c, bool nested, NInt nstk)
 				if (c->wc == End)
 					cerr(c, MINRX_REG_EBRACE);
 				NInt m, n;
-				if (!num(c, &m, &c->wc))
+				if (!num(c, &m, &c->wc) || m == (NInt) -1)
 					cerr(c, MINRX_REG_BADBR);
 				if (c->wc == L'}') {
 					if ((c->flags & MINRX_REG_MINDISABLE) == 0 && (c->wc = wconv_nextchr(&c->wconv)) == L'?')
@@ -1662,7 +1662,7 @@ rep(Compile *c, bool nested, NInt nstk)
 					lh = mkrep_braces(c, minimal ? minimize(c, lh, nstk) : lh, m, -1, nstk);
 					goto comout;
 				}
-				if (!num(c, &n, &c->wc))
+				if (!num(c, &n, &c->wc) || n == (NInt) -1)
 					cerr(c, MINRX_REG_BADBR);
 				if (c->wc == End)
 					cerr(c, MINRX_REG_EBRACE);
