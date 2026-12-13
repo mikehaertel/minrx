@@ -2351,6 +2351,7 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 			}
 			break;
 		case MinL:
+			cowvec_put(&nsp->substack, e->nestoff + np->args[0], 0);
 			execute_add_1(e, ncsv, k + 1, nstk, nsp, wcnext, e->gen);
 			break;
 		case MinR:
@@ -2360,7 +2361,6 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 				size_t mininc = e->gen - cowvec_get(&nscopy.substack, np->nstk);
 				size_t oldlen = (size_t) -1 - cowvec_get(&nscopy.substack, np->args[0]);
 				mininc -= cowvec_get(&nscopy.substack, e->nestoff + np->args[0]);
-				cowvec_put(&nscopy.substack, e->nestoff + np->args[0], 0);
 				cowvec_put(&nscopy.substack, np->args[0], (size_t) -1 - (oldlen + mininc));
 				for (NInt i = np->args[0]; i-- > 0; ) {
 					oldlen = (size_t) -1 - cowvec_get(&nscopy.substack, i);
