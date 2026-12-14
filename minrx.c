@@ -681,14 +681,13 @@ struct WConv {
 	const char *bp;
 	const char *ep;
 	const char *cp;
-	size_t nc;
 	mbstate_t mbs;
 };
 
 static WChar
 wconv_nextbyte(WConv *wc)
 {
-	return wc->cp != wc->ep ? ++wc->nc, (unsigned char) *wc->cp++ : (WChar) End;
+	return wc->cp != wc->ep ? (unsigned char) *wc->cp++ : (WChar) End;
 }
 
 static WChar
@@ -701,7 +700,7 @@ wconv_nextmbtowc(WConv *wc)
 			wct = INT32_MIN + (unsigned char) *wc->cp++;
 		else
 			wc->cp += n ? n : 1;
-		return ++wc->nc, wct;
+		return wct;
 	} else {
 		return End;
 	}
@@ -713,10 +712,10 @@ wconv_nextutf8(WConv *wc)
 	if (wc->cp != wc->ep) {
 		WChar u = (unsigned char) wc->cp[0];
 		if (u < 0x80)
-			return wc->cp += 1, ++wc->nc, u;
+			return wc->cp += 1, u;
 		if ((u & 0x40) == 0 || wc->cp + 1 == wc->ep)
 		error:
-			return wc->cp += 1, ++wc->nc, INT32_MIN + u;
+			return wc->cp += 1, INT32_MIN + u;
 		WChar v = (unsigned char) wc->cp[1];
 		if ((v & 0xC0) != 0x80)
 			goto error;
@@ -724,7 +723,7 @@ wconv_nextutf8(WConv *wc)
 			WChar r = ((u & 0x1F) << 6) | (v & 0x3F);
 			if (r < 0x80)
 				goto error;
-			return wc->cp += 2, ++wc->nc, r;
+			return wc->cp += 2, r;
 		}
 		if (wc->cp + 2 == wc->ep)
 			goto error;
@@ -735,7 +734,7 @@ wconv_nextutf8(WConv *wc)
 			WChar r = ((u & 0x0F) << 12) | ((v & 0x3F) << 6) | (w & 0x3F);
 			if (r < 0x800)
 				goto error;
-			return wc->cp += 3, ++wc->nc, r;
+			return wc->cp += 3, r;
 		}
 		if (wc->cp + 3 == wc->ep)
 			goto error;
@@ -747,7 +746,7 @@ wconv_nextutf8(WConv *wc)
 		WChar r = ((u & 0x07) << 18) | ((v & 0x3F) << 12) | ((w & 0x3F) << 6) | (x & 0x3F);
 		if (r < 0x010000 || r > 0x10FFFF)
 			goto error;
-		return wc->cp += 4, ++wc->nc, r;
+		return wc->cp += 4, r;
 	} else {
 		return End;
 	}
@@ -763,7 +762,6 @@ wconv_construct(WConv *wc, WConv_Encoding e, size_t mbmax, const char *bp, const
 	wc->bp = bp;
 	wc->ep = ep;
 	wc->cp = bp;
-	wc->nc = 0;
 	memset(&wc->mbs, 0, sizeof wc->mbs);
 }
 
@@ -786,16 +784,10 @@ wconv_lookahead(WConv *wc)
 	return wconv_nextchr(&wconv);
 }
 
-typedef struct WCOffs WCOffs;
-struct WCOffs {
-	size_t boff;
-	size_t coff;
-};
-
-static WCOffs
-wconv_offs(const WConv *wc)
+static size_t
+wconv_off(const WConv *wc)
 {
-	return (WCOffs) { wc->cp - wc->bp, wc->nc };
+	return wc->cp - wc->bp;
 }
 
 static const char *
@@ -2051,7 +2043,7 @@ struct Execute {
 	size_t minvoff;
 	size_t nestoff;
 	size_t gen;
-	WCOffs offs;
+	size_t off;
 	WConv wconv;
 	WChar wcprev;
 	COWVec_Allocator allocator;
@@ -2077,7 +2069,7 @@ execute_construct(Execute *e, Regexp *r, minrx_regexec_flags_t flags, const char
 	e->minvoff = e->suboff + 2 * r->nsub;
 	e->nestoff = e->minvoff + e->minvcnt;
 	e->gen = 0;
-	e->offs = (WCOffs){0, 0};
+	e->off = 0;
 	wconv_construct(&e->wconv, r->enc, r->mbmax, bp, ep);
 	cowvec_allocator_construct(&e->allocator, e->nestoff + r->nmin);
 	cowvec_construct(&e->best, (COWVec_Allocator *) NULL);
@@ -2300,7 +2292,7 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 		switch (np->type) {
 		case Exit:
 			{
-				size_t beg = nsp->boff, end = e->offs.boff, mincount = e->r->nmin ? cowvec_get(&nsp->substack, 0) : (size_t) -1;
+				size_t beg = nsp->boff, end = e->off, mincount = e->r->nmin ? cowvec_get(&nsp->substack, 0) : (size_t) -1;
 				bool minvalid = e->r->nmin ? cowvec_get(&nsp->substack, e->minvoff) < ((size_t) 1 << (SizeBits - 1)) : false;
 				bool newstart = !cowvec_valid(&e->best) || beg < cowvec_get(&e->best, e->suboff + 0);
 				if (newstart
@@ -2333,9 +2325,9 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 			execute_add(e, ncsv, k + 1, nstk, nsp, wcnext);
 			break;
 		case Loop:
-			execute_add_3(e, ncsv, k + 1, nstk, nsp, wcnext, (NInt) e->offs.boff, (NInt) -1, (NInt) e->offs.boff);
+			execute_add_3(e, ncsv, k + 1, nstk, nsp, wcnext, (NInt) e->off, (NInt) -1, (NInt) e->off);
 			if (np->args[1])
-				execute_add_3(e, ncsv, k + 1 + np->args[0], nstk, nsp, wcnext, (NInt) e->offs.boff, (NInt) 0, (NInt) e->offs.boff);
+				execute_add_3(e, ncsv, k + 1 + np->args[0], nstk, nsp, wcnext, (NInt) e->off, (NInt) 0, (NInt) e->off);
 			break;
 		case MinB:
 			{
@@ -2355,13 +2347,13 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 			}
 			break;
 		case MinL:
-			execute_add_1(e, ncsv, k + 1, nstk, nsp, wcnext, e->offs.coff);
+			execute_add_1(e, ncsv, k + 1, nstk, nsp, wcnext, e->gen);
 			break;
 		case MinR:
 			{
 				NState nscopy;
 				nstate_construct_copy(&nscopy, nsp);
-				size_t mininc = e->offs.coff - cowvec_get(&nscopy.substack, np->nstk);
+				size_t mininc = e->gen - cowvec_get(&nscopy.substack, np->nstk);
 				size_t oldlen = (size_t) -1 - cowvec_get(&nscopy.substack, np->args[0]);
 				mininc -= cowvec_get(&nscopy.substack, e->nestoff + np->args[0]);
 				cowvec_put(&nscopy.substack, e->nestoff + np->args[0], 0);
@@ -2377,18 +2369,18 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 			break;
 		case Next:
 			execute_add(e, ncsv, k + 1, nstk, nsp, wcnext);
-			if (np->args[1] && e->offs.boff > cowvec_get(&nsp->substack, nstk + 3 - 1))
-				execute_add_3(e, ncsv, k - np->args[0], nstk + 3, nsp, wcnext, cowvec_get(&nsp->substack, nstk), cowvec_get(&nsp->substack, nstk + 1) - 1, (NInt) e->offs.boff);
+			if (np->args[1] && e->off > cowvec_get(&nsp->substack, nstk + 3 - 1))
+				execute_add_3(e, ncsv, k - np->args[0], nstk + 3, nsp, wcnext, cowvec_get(&nsp->substack, nstk), cowvec_get(&nsp->substack, nstk + 1) - 1, (NInt) e->off);
 			break;
 		case Skip:
-			execute_add_2(e, ncsv, k + 1, nstk, nsp, wcnext, (NInt) e->offs.boff, (NInt) 1 ^ np->args[1]);
-			execute_add_2(e, ncsv, k + 1 + np->args[0], nstk, nsp, wcnext, (NInt) e->offs.boff, (NInt) 0 ^ np->args[1]);
+			execute_add_2(e, ncsv, k + 1, nstk, nsp, wcnext, (NInt) e->off, (NInt) 1 ^ np->args[1]);
+			execute_add_2(e, ncsv, k + 1 + np->args[0], nstk, nsp, wcnext, (NInt) e->off, (NInt) 0 ^ np->args[1]);
 			break;
 		case SubL:
 			{
 				NState nscopy;
 				nstate_construct_copy(&nscopy, nsp);
-				cowvec_put(&nscopy.substack, nstk - 1, e->offs.boff);
+				cowvec_put(&nscopy.substack, nstk - 1, e->off);
 				if (np->args[0] != (NInt) -1 && (e->flags & MINRX_REG_NOSUBRESET) == 0)
 					for (NInt i = np->args[0] + 1; i <= np->args[1]; ++i) {
 						cowvec_put(&nscopy.substack, e->suboff + i * 2, -1);
@@ -2403,7 +2395,7 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 				NState nscopy;
 				nstate_construct_copy(&nscopy, nsp);
 				cowvec_put(&nscopy.substack, e->suboff + np->args[0] * 2 + 0, cowvec_get(&nsp->substack, nstk));
-				cowvec_put(&nscopy.substack, e->suboff + np->args[0] * 2 + 1, e->offs.boff);
+				cowvec_put(&nscopy.substack, e->suboff + np->args[0] * 2 + 1, e->off);
 				execute_add(e, ncsv, k + 1, nstk, &nscopy, wcnext);
 				nstate_destruct(&nscopy);
 			} else {
@@ -2411,7 +2403,7 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 			}
 			break;
 		case ZBOB:
-			if (e->offs.boff == 0 && (e->flags & MINRX_REG_NOTBOL) == 0)
+			if (e->off == 0 && (e->flags & MINRX_REG_NOTBOL) == 0)
 				execute_add(e, ncsv, k + 1, nstk, nsp, wcnext);
 			break;
 		case ZEOB:
@@ -2419,7 +2411,7 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 				execute_add(e, ncsv, k + 1, nstk, nsp, wcnext);
 			break;
 		case ZBOL:
-			if (((e->offs.boff == 0 && (e->flags & MINRX_REG_NOTBOL) == 0)) || e->wcprev == L'\n')
+			if (((e->off == 0 && (e->flags & MINRX_REG_NOTBOL) == 0)) || e->wcprev == L'\n')
 				execute_add(e, ncsv, k + 1, nstk, nsp, wcnext);
 			break;
 		case ZEOL:
@@ -2427,23 +2419,23 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 				execute_add(e, ncsv, k + 1, nstk, nsp, wcnext);
 			break;
 		case ZBOW:
-			if ((e->offs.boff == 0 || !is_word(e->wcprev)) && (wcnext != End && is_word(wcnext)))
+			if ((e->off == 0 || !is_word(e->wcprev)) && (wcnext != End && is_word(wcnext)))
 				execute_add(e, ncsv, k + 1, nstk, nsp, wcnext);
 			break;
 		case ZEOW:
-			if ((e->offs.boff != 0 && is_word(e->wcprev)) && (wcnext == End || !is_word(wcnext)))
+			if ((e->off != 0 && is_word(e->wcprev)) && (wcnext == End || !is_word(wcnext)))
 				execute_add(e, ncsv, k + 1, nstk, nsp, wcnext);
 			break;
 		case ZXOW:
-			if (   ((e->offs.boff == 0 || !is_word(e->wcprev)) && (wcnext != End && is_word(wcnext)))
-			    || ((e->offs.boff != 0 && is_word(e->wcprev)) && (wcnext == End || !is_word(wcnext))))
+			if (   ((e->off == 0 || !is_word(e->wcprev)) && (wcnext != End && is_word(wcnext)))
+			    || ((e->off != 0 && is_word(e->wcprev)) && (wcnext == End || !is_word(wcnext))))
 				execute_add(e, ncsv, k + 1, nstk, nsp, wcnext);
 			break;
 		case ZNWB:
-			if (   (e->offs.boff == 0 && wcnext == End)
-			    || (e->offs.boff == 0 && wcnext != End && !is_word(wcnext))
-			    || (e->offs.boff != 0 && !is_word(e->wcprev) && wcnext == End)
-			    || (e->offs.boff != 0 && wcnext != End && is_word(e->wcprev) == is_word(wcnext)))
+			if (   (e->off == 0 && wcnext == End)
+			    || (e->off == 0 && wcnext != End && !is_word(wcnext))
+			    || (e->off != 0 && !is_word(e->wcprev) && wcnext == End)
+			    || (e->off != 0 && wcnext != End && is_word(e->wcprev) == is_word(wcnext)))
 				execute_add(e, ncsv, k + 1, nstk, nsp, wcnext);
 			break;
 		default:
@@ -2453,7 +2445,7 @@ execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 	} while (!qset_empty(e->epsq));
 }
 
-#define WCNEXT(E, WCN) ((E)->wcprev = (WCN), (E)->offs = wconv_offs(&(E)->wconv), (WCN) = wconv_nextchr(&(E)->wconv))
+#define WCNEXT(E, WCN) ((E)->wcprev = (WCN), (E)->off = wconv_off(&(E)->wconv), (WCN) = wconv_nextchr(&(E)->wconv))
 
 static int
 execute(Execute *e, WChar wcnext, size_t nm, minrx_regmatch_t *rm)
@@ -2496,7 +2488,7 @@ execute(Execute *e, WChar wcnext, size_t nm, minrx_regmatch_t *rm)
 		}
 		++e->gen, WCNEXT(e, wcnext);
 	}
-	nsinit.boff = e->offs.boff;
+	nsinit.boff = e->off;
 	for (size_t i = 0; i < e->r->nmin; ++i)
 		cowvec_put(&nsinit.substack, e->nestoff + i, 0);
 	execute_add(e, &mcsvs[0], 0, 0, &nsinit, wcnext);
@@ -2512,7 +2504,7 @@ execute(Execute *e, WChar wcnext, size_t nm, minrx_regmatch_t *rm)
 			nstate_destruct(&r.nstate);
 		}
 		if (!e->exiting) {
-			nsinit.boff = e->offs.boff;
+			nsinit.boff = e->off;
 			execute_add(e, &mcsvs[1], 0, 0, &nsinit, wcnext);
 		}
 		if (!qset_empty(e->epsq))
@@ -2532,7 +2524,7 @@ execute(Execute *e, WChar wcnext, size_t nm, minrx_regmatch_t *rm)
 			nstate_destruct(&r.nstate);
 		}
 		if (!e->exiting) {
-			nsinit.boff = e->offs.boff;
+			nsinit.boff = e->off;
 			execute_add(e, &mcsvs[0], 0, 0, &nsinit, wcnext);
 		}
 		if (!qset_empty(e->epsq))
@@ -2624,7 +2616,7 @@ nosub_execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 			nosub_execute_add(e, ncsv, k + 1 + np->args[0], wcnext);
 			break;
 		case ZBOB:
-			if (e->offs.boff == 0 && (e->flags & MINRX_REG_NOTBOL) == 0)
+			if (e->off == 0 && (e->flags & MINRX_REG_NOTBOL) == 0)
 				nosub_execute_add(e, ncsv, k + 1, wcnext);
 			break;
 		case ZEOB:
@@ -2632,7 +2624,7 @@ nosub_execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 				nosub_execute_add(e, ncsv, k + 1, wcnext);
 			break;
 		case ZBOL:
-			if (((e->offs.boff == 0 && (e->flags & MINRX_REG_NOTBOL) == 0)) || e->wcprev == L'\n')
+			if (((e->off == 0 && (e->flags & MINRX_REG_NOTBOL) == 0)) || e->wcprev == L'\n')
 				nosub_execute_add(e, ncsv, k + 1, wcnext);
 			break;
 		case ZEOL:
@@ -2640,23 +2632,23 @@ nosub_execute_epsclosure(Execute *e, QVec *ncsv, WChar wcnext)
 				nosub_execute_add(e, ncsv, k + 1, wcnext);
 			break;
 		case ZBOW:
-			if ((e->offs.boff == 0 || !is_word(e->wcprev)) && (wcnext != End && is_word(wcnext)))
+			if ((e->off == 0 || !is_word(e->wcprev)) && (wcnext != End && is_word(wcnext)))
 				nosub_execute_add(e, ncsv, k + 1, wcnext);
 			break;
 		case ZEOW:
-			if ((e->offs.boff != 0 && is_word(e->wcprev)) && (wcnext == End || !is_word(wcnext)))
+			if ((e->off != 0 && is_word(e->wcprev)) && (wcnext == End || !is_word(wcnext)))
 				nosub_execute_add(e, ncsv, k + 1, wcnext);
 			break;
 		case ZXOW:
-			if (   ((e->offs.boff == 0 || !is_word(e->wcprev)) && (wcnext != End && is_word(wcnext)))
-			    || ((e->offs.boff != 0 && is_word(e->wcprev)) && (wcnext == End || !is_word(wcnext))))
+			if (   ((e->off == 0 || !is_word(e->wcprev)) && (wcnext != End && is_word(wcnext)))
+			    || ((e->off != 0 && is_word(e->wcprev)) && (wcnext == End || !is_word(wcnext))))
 				nosub_execute_add(e, ncsv, k + 1, wcnext);
 			break;
 		case ZNWB:
-			if (   (e->offs.boff == 0 && wcnext == End)
-			    || (e->offs.boff == 0 && wcnext != End && !is_word(wcnext))
-			    || (e->offs.boff != 0 && !is_word(e->wcprev) && wcnext == End)
-			    || (e->offs.boff != 0 && wcnext != End && is_word(e->wcprev) == is_word(wcnext)))
+			if (   (e->off == 0 && wcnext == End)
+			    || (e->off == 0 && wcnext != End && !is_word(wcnext))
+			    || (e->off != 0 && !is_word(e->wcprev) && wcnext == End)
+			    || (e->off != 0 && wcnext != End && is_word(e->wcprev) == is_word(wcnext)))
 				nosub_execute_add(e, ncsv, k + 1, wcnext);
 			break;
 		default:
@@ -2819,7 +2811,7 @@ minrx_regnexec(minrx_regex_t *rx, size_t ns, const char *s, size_t nm, minrx_reg
 			/* MBtoWC requires scan from start due to possible shift states */
 			break;
 		}
-		while (wcnext != End && (ptrdiff_t) e.offs.boff < o)
+		while (wcnext != End && (ptrdiff_t) e.off < o)
 			WCNEXT(&e, wcnext);
 	}
 	int ret = ((rx->re_compflags & MINRX_REG_NOSUB) == 0 && nm != 0) ? execute(&e, wcnext, nm, rm) : nosub_execute(&e, wcnext);
