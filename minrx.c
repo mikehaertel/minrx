@@ -1621,7 +1621,8 @@ rep(Compile *c, bool nested, NInt nstk)
 			goto common;
 		case L'+':
 			infinite = true;
-		common:	if ((c->flags & MINRX_REG_MINDISABLE) == 0 && (c->wc = wconv_nextchr(&c->wconv)) == L'?')
+		common:	c->wc = wconv_nextchr(&c->wconv);
+			if (c->wc == L'?' && (c->flags & MINRX_REG_MINDISABLE) == 0)
 				minimal ^= true, c->wc = wconv_nextchr(&c->wconv);
 			if (hasmin)
 				minraise(c, &lh);
@@ -1643,7 +1644,8 @@ rep(Compile *c, bool nested, NInt nstk)
 				if (!num(c, &m, &c->wc) || m == (NInt) -1)
 					cerr(c, MINRX_REG_BADBR);
 				if (c->wc == L'}') {
-					if ((c->flags & MINRX_REG_MINDISABLE) == 0 && (c->wc = wconv_nextchr(&c->wconv)) == L'?')
+					c->wc = wconv_nextchr(&c->wconv);
+					if (c->wc == L'?' && (c->flags & MINRX_REG_MINDISABLE) == 0)
 						minimal ^= true, c->wc = wconv_nextchr(&c->wconv);
 					if (hasmin)
 						minraise(c, &lh);
@@ -1656,7 +1658,8 @@ rep(Compile *c, bool nested, NInt nstk)
 					cerr(c, MINRX_REG_BADBR);
 				c->wc = wconv_nextchr(&c->wconv);
 				if (c->wc == L'}') {
-					if ((c->flags & MINRX_REG_MINDISABLE) == 0 && (c->wc = wconv_nextchr(&c->wconv)) == L'?')
+					c->wc = wconv_nextchr(&c->wconv);
+					if (c->wc == L'?' && (c->flags & MINRX_REG_MINDISABLE) == 0)
 						minimal ^= true, c->wc = wconv_nextchr(&c->wconv);
 					if (hasmin)
 						minraise(c, &lh);
@@ -1669,7 +1672,8 @@ rep(Compile *c, bool nested, NInt nstk)
 					cerr(c, MINRX_REG_EBRACE);
 				if (c->wc != L'}')
 					cerr(c, MINRX_REG_BADBR);
-				if ((c->flags & MINRX_REG_MINDISABLE) == 0 && (c->wc = wconv_nextchr(&c->wconv)) == L'?')
+				c->wc = wconv_nextchr(&c->wconv);
+				if (c->wc == L'?' && (c->flags & MINRX_REG_MINDISABLE) == 0)
 					minimal ^= true, c->wc = wconv_nextchr(&c->wconv);
 				if (hasmin)
 					minraise(c, &lh);
