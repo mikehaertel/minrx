@@ -1430,6 +1430,7 @@ alt(Compile *c, bool nested, NInt nstk)
 	if (c->wc == L'|') {
 		for (ListNode *l = lh.nodes.first; l != (ListNode *) NULL; l = l->next)
 			l->node.nstk += 1;
+		lh.maxstk += 1;
 		enum { NAlt = 4 };	// maximum number of alternatives without requiring unwind-protected malloc
 		Subexp altspace[NAlt], *alts = altspace;
 		size_t count = 0;
@@ -1563,7 +1564,7 @@ mkrep_braces(Compile *c, Subexp lh, NInt m, NInt n, NInt nstk)
 	if ((m != (NInt) -1 && m > RE_DUP_MAX) || (n != (NInt) -1 && n > RE_DUP_MAX) || m > n)
 		cerr(c, MINRX_REG_BADBR);
 	if (n == 0)
-		return LITERAL(Subexp) {{NULL, NULL, 0}, 0, false};
+		return LITERAL(Subexp) {{NULL, NULL, 0}, nstk, false};
 	if (m == 0 && n == 1)
 		return mkrep(c, lh, true, false, nstk);
 	if (m == 0 && n == (NInt) -1)
