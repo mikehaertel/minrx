@@ -64,6 +64,17 @@
 #endif /* ! HAVE_GETTEXT_H */
 #define N_(msgid) msgid
 
+// setjmp() saves the signal mask on these systems, at the cost of system calls for every match
+#if defined(__APPLE__) || defined(__DragonFly__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+#define JMP_BUF sigjmp_buf
+#define SETJMP(ENV) sigsetjmp((ENV), 0)
+#define LONGJMP(ENV, VAL) siglongjmp((ENV), (VAL))
+#else
+#define JMP_BUF jmp_buf
+#define SETJMP(ENV) setjmp(ENV)
+#define LONGJMP(ENV, VAL) longjmp((ENV), (VAL))
+#endif
+
 #ifndef RE_DUP_MAX
 #define RE_DUP_MAX 32767
 #endif
@@ -162,7 +173,7 @@ typedef struct COWVec COWVec;
 struct COWVec_Allocator {
 	COWVec_Storage *freelist;
 	size_t length;
-	jmp_buf errjmp;
+	JMP_BUF errjmp;
 };
 
 struct COWVec_Storage {
@@ -215,7 +226,7 @@ cowvec_storage_alloc(COWVec_Allocator *a)
 	} else {
 		r = (COWVec_Storage *) malloc(sizeof (COWVec_Storage) + (a->length - 1) * sizeof (size_t));
 		if (!r)
-			longjmp(a->errjmp, MINRX_REG_ESPACE);
+			LONGJMP(a->errjmp, MINRX_REG_ESPACE);
 		r->u.allocator = a;
 		r->refcnt = 1;
 	}
@@ -832,7 +843,7 @@ struct Compile {
 	WConv_Encoding enc;
 	WConv wconv;
 	WChar wc;
-	jmp_buf errjmp;
+	JMP_BUF errjmp;
 	NodePool *np;
 	CSets csets;
 	QSet firsts;
@@ -850,7 +861,7 @@ struct Compile {
 static void
 cerr(Compile *c, int err)
 {
-	longjmp(c->errjmp, err);
+	LONGJMP(c->errjmp, err);
 }
 
 static void
@@ -865,7 +876,7 @@ cserr(Compile *c, int err)
 		[CSET_ESPACE] = MINRX_REG_ESPACE,
 		[CSET_ERANGE] = MINRX_REG_ERANGE,
 	};
-	longjmp(c->errjmp, ((size_t) err < sizeof errmap / sizeof errmap[0]) ? errmap[err] : MINRX_REG_UNKNOWN);
+	LONGJMP(c->errjmp, ((size_t) err < sizeof errmap / sizeof errmap[0]) ? errmap[err] : MINRX_REG_UNKNOWN);
 }
 
 static void
@@ -1443,9 +1454,9 @@ alt(Compile *c, bool nested, NInt nstk)
 				memcpy((void *) alts, (void *) altspace, NAlt * sizeof (Subexp));
 				Subexp *volatile altalloc = newalts;
 				int err;
-				jmp_buf errjmp;
+				JMP_BUF errjmp;
 				memcpy(&errjmp, &c->errjmp, sizeof errjmp);
-				if ((err = setjmp(c->errjmp)) != 0) {
+				if ((err = SETJMP(c->errjmp)) != 0) {
 				escape:
 					free((void *) altalloc);
 					memcpy(&c->errjmp, &errjmp, sizeof errjmp);
@@ -1979,7 +1990,7 @@ compile(Compile *c)
 	scratch_init(&r->scratch);
 	int err;
 	Node *volatile nodesv = (Node *) NULL;
-	if ((err = setjmp(c->errjmp)) != 0) {
+	if ((err = SETJMP(c->errjmp)) != 0) {
 		c = vc, r = vr;
 		for (NodePool *p = c->np, *q; p; p = q) {
 			q = p->prev;
@@ -2458,7 +2469,7 @@ execute(Execute *e, WChar wcnext, size_t nm, minrx_regmatch_t *rm)
 	NState nsinit;
 	nstate_construct(&nsinit, (COWVec_Allocator *) NULL);	// fake construction so "exception handler" will be safe
 	int err;
-	if ((err = setjmp(e->allocator.errjmp)) != 0) {
+	if ((err = SETJMP(e->allocator.errjmp)) != 0) {
 		nstate_destruct(&nsinit);
 		return err;
 	}
